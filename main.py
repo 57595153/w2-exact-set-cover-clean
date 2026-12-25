@@ -107,6 +107,32 @@ def component(rows, by_bit):
     return limit
 
 
+def maximal_rows(rows, left):
+    """Index distinct maximal projections and mark repeated elements."""
+    projected = {row & left for row in rows}
+    projected.discard(0)
+    candidates = sorted(projected, key=int.bit_count, reverse=True)
+    largest = candidates[0].bit_count()
+    maximal = []
+    incidence = {}
+    seen = repeated = 0
+    for row in candidates:
+        # Distinct rows of maximum size cannot dominate one another.
+        if row.bit_count() < largest:
+            providers = incidence.get(row & -row)
+            if providers and any(row & other == row for other in providers):
+                continue
+        maximal.append(row)
+        repeated |= seen & row
+        seen |= row
+        pending = row
+        while pending:
+            low = pending & -pending
+            incidence.setdefault(low, []).append(row)
+            pending ^= low
+    return maximal, incidence, repeated
+
+
 def solve(n, rows):
     left = (1 << n) - 1
     once = twice = answer = 0
@@ -128,25 +154,7 @@ def solve(n, rows):
             if not left:
                 return answer
 
-        # Any superset must already have been indexed at the lowest set bit.
-        kept = []
-        buckets = {}
-        once = twice = 0
-        for s in sorted({s & left for s in rows}, key=int.bit_count, reverse=True):
-            if not s:
-                break
-            bucket = buckets.get(s & -s)
-            if bucket and any(s & t == s for t in bucket):
-                continue
-            kept.append(s)
-            twice |= once & s
-            once |= s
-            bits = s
-            while bits:
-                bit = bits & -bits
-                buckets.setdefault(bit, []).append(s)
-                bits ^= bit
-        rows = kept
+        rows, buckets, twice = maximal_rows(rows, left)
         if twice == left:
             break
 
@@ -169,25 +177,35 @@ def solve(n, rows):
         buckets = {b: g for b, g in buckets.items() if b & left}
 
 
-BITS = {str(i).encode(): 1 << i for i in range(40)}
+ELEMENT_BITS = {str(i).encode(): 1 << i for i in range(40)}
 
 
 def batch(data):
+    """Decode decimal tokens directly to bits. Input rows have no repeats."""
     lines = iter(data.splitlines())
-    result = []
+    lookup = ELEMENT_BITS.__getitem__
+    answers = []
     for _ in range(int(next(lines))):
-        n, m = map(int, next(lines).split())
-        rows = [sum(map(BITS.__getitem__, next(lines).split()[1:])) for _ in range(m)]
-        result.append(str(solve(n, rows)))
-    return ('\n'.join(result) + '\n').encode()
+        size, count = next(lines).split()
+        masks = [sum(map(lookup, next(lines).split()[1:]))
+                 for _ in range(int(count))]
+        answers.append(str(solve(int(size), masks)))
+    return ('\n'.join(answers) + '\n').encode('ascii')
+
+
+def run():
+    input_dir = os.getenv('MAKEFUN_INPUT_DIR', '/input')
+    output_dir = os.getenv('MAKEFUN_OUTPUT_DIR', '/output')
+    for filename in sorted(os.listdir(input_dir)):
+        if not filename.endswith('.in'):
+            continue
+        input_path = os.path.join(input_dir, filename)
+        output_path = os.path.join(output_dir, filename[:-3] + '.out')
+        with open(input_path, 'rb') as source:
+            answers = batch(source.read())
+        with open(output_path, 'wb') as target:
+            target.write(answers)
 
 
 if __name__ == '__main__':
-    source = os.getenv('MAKEFUN_INPUT_DIR', '/input')
-    target = os.getenv('MAKEFUN_OUTPUT_DIR', '/output')
-    for name in os.listdir(source):
-        if name.endswith('.in'):
-            with open(os.path.join(source, name), 'rb') as f:
-                out = batch(f.read())
-            with open(os.path.join(target, name[:-3] + '.out'), 'wb') as f:
-                f.write(out)
+    run()
